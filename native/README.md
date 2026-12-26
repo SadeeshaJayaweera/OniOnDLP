@@ -34,6 +34,14 @@ Enable **Settings → Video playback**. YouTube links use the embedded YouTube p
 
 With startup checks enabled, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. Tool packages with a published SHA-256 digest are downloaded and prepared in the background. Click **Update** next to **Downloads** to activate the prepared tools. FFmpeg and FFprobe are installed together. Tool packages are stored in OniOnDLP's data folder. Existing downloads can continue using the tool paths they opened with.
 
-The tool updater uses the yt-dlp and Deno release repositories, BtbN for FFmpeg on Windows and Linux, and binmgr for FFmpeg on macOS. **Settings → Tools & updates** shows the detected versions and download status. App releases can be opened from Settings.
+The tool updater uses the yt-dlp and Deno release repositories and BtbN for FFmpeg on Windows and Linux. On macOS, the previous automatic FFmpeg package was missing some audio encoders. Install the full Homebrew formula instead:
+
+```sh
+brew install ffmpeg-full
+```
+
+OniOnDLP detects the standard Apple Silicon and Intel Homebrew paths. For a custom installation, run `brew --prefix ffmpeg-full` and choose the `bin` folder under **Settings → Tools & updates → FFmpeg folder**. FFmpeg and FFprobe must be in the same folder. The app checks the required audio encoder before starting a macOS audio download. Homebrew manages future FFmpeg updates on Mac.
+
+**Settings → Tools & updates** shows the detected versions and download status. App releases can be opened from Settings.
 
 Filename editing sets the next output name. Renaming existing downloaded files and automatic installation of app releases are outside the current build.

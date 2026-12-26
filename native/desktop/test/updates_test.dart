@@ -130,14 +130,11 @@ void main() {
           }),
           200,
         ),
-        '/repos/binmgr/ffmpeg/releases/latest' => http.Response(
-          jsonEncode({
-            'tag_name': 'v9.1',
-            'assets': [
-              asset('ffmpeg-darwin-amd64.tar.gz'),
-              asset('ffmpeg-darwin-arm64.tar.gz'),
-            ],
-          }),
+        '/repos/FFmpeg/FFmpeg/tags' => http.Response(
+          jsonEncode([
+            {'name': 'n9.1'},
+            {'name': 'n9.2-rc1'},
+          ]),
           200,
         ),
         '/repos/yt-dlp/yt-dlp/releases/latest' => http.Response(
@@ -162,11 +159,18 @@ void main() {
     );
     expect(updates['yt-dlp']?.asset?.filename, 'yt-dlp.exe');
     expect(updates['deno'], isNull);
-    final macUpdates = await checkToolUpdates(
-      client: client,
-      platform: Abi.macosArm64,
-    );
-    expect(macUpdates['ffmpeg']?.asset?.filename, 'ffmpeg-darwin-arm64.tar.gz');
-    expect(macUpdates['yt-dlp']?.asset?.filename, 'yt-dlp_macos');
+    for (final platform in [Abi.macosArm64, Abi.macosX64]) {
+      final macUpdates = await checkToolUpdates(
+        client: client,
+        platform: platform,
+      );
+      expect(macUpdates['ffmpeg']?.version, Version(9, 1, 0));
+      expect(macUpdates['ffmpeg']?.asset, isNull);
+      expect(
+        macUpdates['ffmpeg']?.url.toString(),
+        'https://formulae.brew.sh/formula/ffmpeg-full',
+      );
+      expect(macUpdates['yt-dlp']?.asset?.filename, 'yt-dlp_macos');
+    }
   });
 }

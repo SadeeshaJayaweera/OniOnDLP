@@ -207,32 +207,9 @@ Future<ToolRelease> _ffmpegRelease(http.Client client, Abi abi) async {
     if (newest != null) return newest;
   }
 
-  final macArch = switch (abi) {
-    Abi.macosX64 => 'amd64',
-    Abi.macosArm64 => 'arm64',
-    _ => null,
-  };
-  if (macArch != null) {
-    const repo = 'binmgr/ffmpeg';
-    final response =
-        await _github(client, '/repos/$repo/releases/latest') as Map;
-    final tag = response['tag_name'] as String;
-    final version = parseToolVersion(
-      'ffmpeg',
-      'ffmpeg version ${tag.replaceFirst(RegExp(r'^v'), '')}',
-    );
-    final filename = 'ffmpeg-darwin-$macArch.tar.gz';
-    for (final entry
-        in (response['assets'] as List? ?? const []).whereType<Map>()) {
-      if (version != null && entry['name'] == filename) {
-        final asset = _asset(repo, tag, entry);
-        if (asset != null) {
-          return (version: version, url: _releasePage(repo, tag), asset: asset);
-        }
-      }
-    }
-  }
-
+  // The old macOS download lacked external audio encoders. Use Homebrew
+  // rather than automatically installing another incomplete package.
+  final macOS = abi == Abi.macosX64 || abi == Abi.macosArm64;
   final response =
       await _github(client, '/repos/FFmpeg/FFmpeg/tags', pageSize: 50) as List;
   final versions = [
@@ -246,7 +223,9 @@ Future<ToolRelease> _ffmpegRelease(http.Client client, Abi abi) async {
   }
   return (
     version: versions.last,
-    url: Uri.https('ffmpeg.org', '/download.html'),
+    url: macOS
+        ? Uri.https('formulae.brew.sh', '/formula/ffmpeg-full')
+        : Uri.https('ffmpeg.org', '/download.html'),
     asset: null,
   );
 }

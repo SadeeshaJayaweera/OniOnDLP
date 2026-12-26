@@ -426,6 +426,18 @@ extension _Preferences on _OniOnDlpState {
           ),
           _pathSetting('Tools folder', 'tools_dir', refresh: true),
           _pathSetting('FFmpeg folder', 'ffmpeg_dir', refresh: true),
+          if (Platform.isMacOS) ...[
+            _settingHint(
+              'For all audio formats, run brew install ffmpeg-full in Terminal. '
+              'OniOnDLP detects standard Homebrew installations automatically.',
+            ),
+            TextButton(
+              onPressed: () => _openRelease(
+                Uri.https('formulae.brew.sh', '/formula/ffmpeg-full'),
+              ),
+              child: const Text('Get FFmpeg for macOS'),
+            ),
+          ],
           _pathSetting('Deno folder', 'deno_dir', refresh: true),
           if (_tools != null)
             Column(

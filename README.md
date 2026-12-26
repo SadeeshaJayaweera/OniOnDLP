@@ -16,6 +16,8 @@ Look for a Flutter + Rust release for your platform on [GitHub Releases](https:/
 
 Keep the files in the bundle together. If a media tool is missing, check **Settings → Tools & updates**.
 
+On macOS, install `ffmpeg-full` with Homebrew (`brew install ffmpeg-full`) for all audio formats. The app detects standard Homebrew paths automatically; see the [build notes](native/README.md) if yours is different.
+
 ## What it does
 
 - Download video, audio, playlists and supported live streams from links.

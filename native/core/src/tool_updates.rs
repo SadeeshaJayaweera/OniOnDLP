@@ -111,6 +111,13 @@ fn write_active(root: &Path, state: &ActiveTools) -> Result<()> {
 }
 
 pub fn activate(ids: &[String], settings: &serde_json::Value) -> Result<Vec<String>> {
+    if cfg!(target_os = "macos")
+        && ids
+            .iter()
+            .any(|id| tools_for(id).is_some_and(|(tool, _)| tool == "ffmpeg"))
+    {
+        return Err("Install ffmpeg-full through Homebrew instead of the old macOS package.".into());
+    }
     activate_at(&root(), ids, settings)
 }
 

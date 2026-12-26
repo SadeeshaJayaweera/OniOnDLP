@@ -87,6 +87,8 @@ class _OniOnDlpState extends State<OniOnDlp> {
   }
 
   bool _needsToolPackage(String tool, Version version) {
+    // Don't offer the old, cached macOS FFmpeg packages again.
+    if (Platform.isMacOS && tool == 'ffmpeg') return false;
     final inventory = _tools;
     if (inventory == null) return false;
     final names = tool == 'ffmpeg' ? ['ffmpeg', 'ffprobe'] : [tool];

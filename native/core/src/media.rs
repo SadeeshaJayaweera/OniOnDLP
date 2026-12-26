@@ -55,7 +55,68 @@ fn is_executable(path: &Path) -> bool {
     metadata.is_file()
 }
 
+fn find_in_root(root: &Path, name: &str) -> Option<PathBuf> {
+    let executable = executable(name);
+    if root
+        .file_name()
+        .is_some_and(|file| file.eq_ignore_ascii_case(&executable))
+        && is_executable(root)
+    {
+        return fs::canonicalize(root).ok();
+    }
+    for suffix in [
+        "",
+        "tools",
+        "bin",
+        "ffmpeg",
+        "ffmpeg/bin",
+        "tools/ffmpeg",
+        "tools/ffmpeg/bin",
+        "deno",
+        "tools/deno",
+    ] {
+        let candidate = root.join(suffix).join(&executable);
+        if is_executable(&candidate) {
+            return fs::canonicalize(candidate).ok();
+        }
+    }
+    None
+}
+
+fn homebrew_ffmpeg(name: &str, prefixes: &[&str]) -> Option<PathBuf> {
+    // Both tools should come from the same installation. Prefer the full build.
+    for formula in ["ffmpeg-full", "ffmpeg"] {
+        for prefix in prefixes {
+            let bin = Path::new(prefix).join("opt").join(formula).join("bin");
+            if is_executable(&bin.join(executable("ffmpeg")))
+                && is_executable(&bin.join(executable("ffprobe")))
+            {
+                return fs::canonicalize(bin.join(executable(name))).ok();
+            }
+        }
+    }
+    None
+}
+
 pub fn resolve_tool(name: &str, settings: &Value) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") && matches!(name, "ffmpeg" | "ffprobe") {
+        let override_dir = storage::text(settings, "ffmpeg_dir");
+        if !override_dir.is_empty()
+            && let Some(path) = find_in_root(&storage::expand_home(override_dir), name)
+        {
+            return Some(path);
+        }
+        // Finder usually does not inherit the Homebrew PATH.
+        let prefixes = if env::consts::ARCH == "aarch64" {
+            ["/opt/homebrew", "/usr/local"]
+        } else {
+            ["/usr/local", "/opt/homebrew"]
+        };
+        if let Some(path) = homebrew_ffmpeg(name, &prefixes) {
+            return Some(path);
+        }
+    }
+
     if let Some(path) = crate::tool_updates::managed_tool(name, settings)
         && is_executable(&path)
     {
@@ -85,33 +146,12 @@ pub fn resolve_tool(name: &str, settings: &Value) -> Option<PathBuf> {
     }
     roots.extend(bundle);
     roots.push(storage::data_root().join("ClipForge").join("tools"));
-    let executable = executable(name);
-    let suffixes = [
-        "",
-        "tools",
-        "bin",
-        "ffmpeg",
-        "ffmpeg/bin",
-        "tools/ffmpeg",
-        "tools/ffmpeg/bin",
-        "deno",
-        "tools/deno",
-    ];
     for root in roots {
-        if root
-            .file_name()
-            .is_some_and(|file| file.eq_ignore_ascii_case(&executable))
-            && is_executable(&root)
-        {
-            return fs::canonicalize(root).ok();
-        }
-        for suffix in suffixes {
-            let candidate = root.join(suffix).join(&executable);
-            if is_executable(&candidate) {
-                return fs::canonicalize(candidate).ok();
-            }
+        if let Some(path) = find_in_root(&root, name) {
+            return Some(path);
         }
     }
+    let executable = executable(name);
     let path = env::var_os("PATH").unwrap_or_default();
     let mut system: Vec<_> = env::split_paths(&path).collect();
     if cfg!(target_os = "macos") {
@@ -336,6 +376,64 @@ fn run(
         terminate(&mut child);
     }
     outcome
+}
+
+fn audio_encoder(kind: &str) -> Option<&'static str> {
+    match kind {
+        "mp3" => Some("libmp3lame"),
+        "m4a" | "aac" => Some("aac"),
+        "opus" => Some("libopus"),
+        "ogg" => Some("libvorbis"),
+        "wav" => Some("pcm_s16le"),
+        "flac" => Some("flac"),
+        _ => None,
+    }
+}
+
+fn encoder_line(line: &str, expected: &str) -> bool {
+    let mut fields = line.split_whitespace();
+    fields
+        .next()
+        .is_some_and(|flags| flags.len() == 6 && flags.starts_with('A'))
+        && fields.next() == Some(expected)
+}
+
+fn check_audio_encoder(ffmpeg: &Path, kind: &str) -> Result<()> {
+    let Some(encoder) = audio_encoder(kind) else {
+        return Ok(());
+    };
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-encoders"]).stdin(Stdio::null());
+    configure_child(&mut cmd);
+    let (_sender, controls) = mpsc::channel();
+    let mut found = false;
+    let checked = run(
+        cmd,
+        &controls,
+        Some(Duration::from_secs(5)),
+        None,
+        |_, line| {
+            found |= encoder_line(&line, encoder);
+            None
+        },
+    );
+    if !matches!(checked, Ok((true, None))) {
+        return Err(format!(
+            "Could not check FFmpeg encoders at {}. Install ffmpeg-full with Homebrew or select a working FFmpeg folder in Settings.",
+            ffmpeg.display()
+        )
+        .into());
+    }
+    if !found {
+        return Err(format!(
+            "FFmpeg at {} is missing the {} encoder ({}). Run brew install ffmpeg-full, then restart OniOnDLP or select its bin folder in Settings.",
+            ffmpeg.display(),
+            kind.to_uppercase(),
+            encoder
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn source_url(raw: &str) -> Result<crate::links::Link> {
@@ -654,11 +752,18 @@ pub fn download(
         return Err("SoundCloud is audio-only. Choose an audio format.".into());
     }
     let format = format_args(&job.kind, job.quality)?;
-    let ffmpeg = resolve_tool("ffmpeg", settings)
-        .ok_or("FFmpeg not found. Set the tools folder in Settings.")?;
+    let ffmpeg = resolve_tool("ffmpeg", settings).ok_or(if cfg!(target_os = "macos") {
+        "FFmpeg not found. Run brew install ffmpeg-full or select the FFmpeg folder in Settings."
+    } else {
+        "FFmpeg not found. Set the tools folder in Settings."
+    })?;
     let ffdir = ffmpeg.parent().ok_or("Invalid FFmpeg path.")?;
     if !is_executable(&ffdir.join(executable("ffprobe"))) {
         return Err("Place FFprobe next to FFmpeg in the tools folder.".into());
+    }
+    // The old macOS package can run but cannot encode MP3, Opus or Vorbis.
+    if cfg!(target_os = "macos") {
+        check_audio_encoder(&ffmpeg, &job.kind)?;
     }
     if job.folder.trim().is_empty() {
         return Err("Choose a download folder.".into());
@@ -901,6 +1006,66 @@ pub fn download(
         emit(json!({"event":"warning", "message": error.to_string()}));
     }
     Ok(completed)
+}
+
+#[cfg(test)]
+mod ffmpeg_tests {
+    use super::*;
+
+    #[test]
+    fn audio_formats_use_the_encoders_requested_by_yt_dlp() {
+        assert_eq!(audio_encoder("mp3"), Some("libmp3lame"));
+        assert_eq!(audio_encoder("opus"), Some("libopus"));
+        assert_eq!(audio_encoder("ogg"), Some("libvorbis"));
+        assert_eq!(audio_encoder("m4a"), Some("aac"));
+        assert_eq!(audio_encoder("aac"), Some("aac"));
+        assert_eq!(audio_encoder("wav"), Some("pcm_s16le"));
+        assert_eq!(audio_encoder("flac"), Some("flac"));
+        assert_eq!(audio_encoder("mp4"), None);
+        assert!(encoder_line(" A....D libmp3lame MP3", "libmp3lame"));
+        assert!(encoder_line(" A..... libopus Opus", "libopus"));
+        assert!(!encoder_line(" A..... opus Opus", "libopus"));
+        assert!(!encoder_line(" V..... libopus Not audio", "libopus"));
+        assert!(!encoder_line(" A..... libvorbis_extra", "libvorbis"));
+        assert!(!encoder_line(" Unknown encoder libvorbis", "libvorbis"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn homebrew_prefers_full_and_requires_a_matching_probe() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = env::temp_dir().join(format!("oniondlp-brew-test-{}", std::process::id()));
+        let result = (|| -> Result<()> {
+            let full = root.join("opt/ffmpeg-full/bin");
+            let regular = root.join("opt/ffmpeg/bin");
+            for directory in [&full, &regular] {
+                fs::create_dir_all(directory)?;
+                for tool in ["ffmpeg", "ffprobe"] {
+                    let path = directory.join(executable(tool));
+                    fs::write(&path, b"test")?;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+                }
+            }
+            let prefixes = [root.to_str().ok_or("Invalid test path")?];
+            assert_eq!(
+                homebrew_ffmpeg("ffmpeg", &prefixes),
+                Some(full.join("ffmpeg").canonicalize()?)
+            );
+            fs::remove_file(full.join("ffprobe"))?;
+            assert_eq!(
+                homebrew_ffmpeg("ffmpeg", &prefixes),
+                Some(regular.join("ffmpeg").canonicalize()?)
+            );
+            assert_eq!(
+                homebrew_ffmpeg("ffprobe", &prefixes),
+                Some(regular.join("ffprobe").canonicalize()?)
+            );
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
+        result
+    }
 }
 
 #[cfg(test)]

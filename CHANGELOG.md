@@ -1,3 +1,9 @@
+# OniOnDLP 0.2.0-dev.11
+
+- Prefer Homebrew FFmpeg on macOS, including the full codec build.
+- Stop offering the incomplete macOS FFmpeg package.
+- Check audio encoder availability before downloading on macOS.
+
 # OniOnDLP 0.1.1
 
 - Fix HTTPS certificate verification for app and tool updates, especially on macOS.
