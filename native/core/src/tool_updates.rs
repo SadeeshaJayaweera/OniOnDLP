@@ -116,7 +116,9 @@ pub fn activate(ids: &[String], settings: &serde_json::Value) -> Result<Vec<Stri
             .iter()
             .any(|id| tools_for(id).is_some_and(|(tool, _)| tool == "ffmpeg"))
     {
-        return Err("Install ffmpeg-full through Homebrew instead of the old macOS package.".into());
+        return Err(
+            "Install ffmpeg-full through Homebrew instead of the old macOS package.".into(),
+        );
     }
     activate_at(&root(), ids, settings)
 }
